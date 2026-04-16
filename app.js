@@ -54,15 +54,45 @@ app.get('/chat', (req, res) => {
                             body: JSON.stringify({ message })
                         });
 
-                        
-                        const data = await response.json();
-                        console.log('Server response:', data);
-                        if (data.reply) {
-                            resDiv.textContent = data.reply;
-                        } else {
-                            resDiv.textContent = data.error || 'No reply.';
+
+                        const reader = response.body.getReader();
+                        const decoder = new TextDecoder();
+
+                        let buffer = "";
+                        let firstChunk = true;
+
+                        while (true) {
+                        const { value, done } = await reader.read();
+                            if (done) break;
+                            if (firstChunk) {
+                                resDiv.textContent = '';
+                                firstChunk = false;
+                            }
+
+                            buffer += decoder.decode(value, { stream: true });
+
+                            // Split on newline (NDJSON format)
+                            const parts = buffer.split("\\n");
+                            buffer = parts.pop(); // keep incomplete chunk
+
+                            for (const part of parts) {
+                                if (!part.trim()) continue;
+
+                                const json = JSON.parse(part);
+                                console.log("Chunk:", json);
+                        if (json.chunk && json.chunk.reply) {
+                            resDiv.textContent += json.chunk.reply;
+                        } else if (json.chunk && json.chunk.error) {
+                            resDiv.textContent = json.done && json.done.error || 'No reply.';
                         }
+
+                        }
+
+                            }
+
+
                     } catch (err) {
+                        console.error('Error:', err);
                         resDiv.textContent = 'Error contacting server.';
                     }
                 });
@@ -79,7 +109,9 @@ app.post('/api/chat', async (req, res) => {
     try {
 
         const stream = await client.chat.completions.create({
-            model: 'gpt-5.2',  //gpt-3.5-turbo //gpt-5.1 //gpt-5.2
+            model: 'gpt-5.2',
+            // model: 'gpt-5.1',
+            // model: 'gpt-3.5-turbo',
             messages: [
                 //{ role: 'developer', content: 'Talk like a pirate.' },
                 { role: 'user', content: message },
@@ -87,17 +119,22 @@ app.post('/api/chat', async (req, res) => {
             stream: true
         });
 
+        res.setHeader("Content-Type", "application/x-ndjson");
+        res.setHeader("Transfer-Encoding", "chunked");
+
         let reply = '';
         for await (const event of stream) {
             console.log(event.choices[0].delta.content);
             reply += event.choices[0].delta.content;
+            res.write(JSON.stringify({ chunk: {reply: event.choices[0].delta.content} }) + "\n");
         }
 
-        //const reply = stream.choices[0].message.content;
         console.log('OpenAI API response:', reply);
-        res.json({ reply });
+
+        res.write(JSON.stringify({ done: true }) + "\n");
+        res.end();
     } catch (err) {
         console.log('OpenAI API error:', err);
-        res.status(500).json({ error: 'OpenAI API error.' });
+        res.status(500).json({ done: {error: 'OpenAI API error.' } });
     }
 });
