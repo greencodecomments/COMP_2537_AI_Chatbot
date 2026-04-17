@@ -1,0 +1,50 @@
+Have a great _____!
+
+A. day     50%
+B. time    20%
+C. night   15%
+D. weekend 10%
+E. one      5%
+
+Apply Temp first (.0001 to 2 - default = 1) adjust/equalize probabilities - 2: makes choices equaly likely
+  p_i ∝ (original_p_i)^(1 / temperature)
+
+Apply Top_P  (0 to 1 - default = 1) cut off for cumulative proabilities - .01: limit to only top choice
+  max cumulative p_i 
+
+Scenario A - Low Temperature (0.5), Low Top_P (0.5)
+A: 74%   74% >= 50% (Stop here)
+B: 12%     (not used)
+C:  7%     (not used)
+D:  4%     (not used)
+E:  3%     (not used)
+  => Only A   
+  Deterministic
+
+Scenario B - High Temperature (2.0), Low Top_P (0.5)
+A: 30%   30%
+B: 20%   50% >= 50% (Stop here)
+C: 18%     (not used)
+D: 17%     (not used)
+E: 15%     (not used)
+  => A and B   
+  
+
+Scenario C - Low Temperature (0.5), High Top_P (0.95)
+A: 74%   74%
+B: 12%   86%
+C:  7%   93%
+D:  4%   97% >= 95% (Stop here)
+E:  3%     (not used)
+  => A, B, C and D   
+
+Scenario D - High Temperature (2.0), High Top_P (0.95)
+A: 30%   30%
+B: 20%   50% 
+C: 18%   68%
+D: 17%   85% 
+E: 15%   100% >= 95% (Stop here)
+  => All possibilities  
+  Very Random
+
+Top_P is rarely changed and can safely be left at 0.9 to 1.0

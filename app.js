@@ -62,7 +62,8 @@ app.get('/chat', (req, res) => {
                         let firstChunk = true;
 
                         while (true) {
-                        const { value, done } = await reader.read();
+                            const { value, done } = await reader.read();
+
                             if (done) break;
                             if (firstChunk) {
                                 resDiv.textContent = '';
@@ -80,15 +81,17 @@ app.get('/chat', (req, res) => {
 
                                 const json = JSON.parse(part);
                                 console.log("Chunk:", json);
-                        if (json.chunk && json.chunk.reply) {
-                            resDiv.textContent += json.chunk.reply;
-                        } else if (json.chunk && json.chunk.error) {
-                            resDiv.textContent = json.done && json.done.error || 'No reply.';
-                        }
-
-                        }
+                                if (json.chunk && json.chunk.reply) {
+                                    resDiv.textContent += json.chunk.reply;
+                                } else if (json.chunk && json.chunk.error) {
+                                    resDiv.textContent = json.done.error || 'No reply.';
+                                } else if (json.done && json.done.error) {
+                                    resDiv.textContent = json.done.error || 'No reply.';
+                                }   
 
                             }
+
+                        }
 
 
                     } catch (err) {
@@ -108,10 +111,28 @@ app.post('/api/chat', async (req, res) => {
 
     try {
 
+        //temp applied first, then top_p
+        //low temp, low top_p = highly deterministic, repetitive, less creative
+        //temperature: 0.0001; top_p: 0.0001 
+
+        //high temp, high top_p = more random, creative, less deterministic
+        //temperature: 2.0; top_p: 1.0
+
         const stream = await client.chat.completions.create({
             model: 'gpt-5.2',
             // model: 'gpt-5.1',
             // model: 'gpt-3.5-turbo',
+            // temperature: 0.0001, //2.0  //1.0 = default //picky or adventurous
+            // top_p: 0.0001, //1.0 = default //how big is the menu
+             
+            // temperature: 2,
+            // top_p: 1.0,
+
+            temperature: 0,//0.000001,
+            top_p: 1,
+
+            seed: 12345, // Optional seed for reproducibility
+
             messages: [
                 //{ role: 'developer', content: 'Talk like a pirate.' },
                 { role: 'user', content: message },
@@ -124,17 +145,32 @@ app.post('/api/chat', async (req, res) => {
 
         let reply = '';
         for await (const event of stream) {
-            console.log(event.choices[0].delta.content);
+            // console.log(event.choices[0].delta.content);
             reply += event.choices[0].delta.content;
-            res.write(JSON.stringify({ chunk: {reply: event.choices[0].delta.content} }) + "\n");
+            res.write(JSON.stringify({ chunk: { reply: event.choices[0].delta.content } }) + "\n");
         }
 
         console.log('OpenAI API response:', reply);
 
         res.write(JSON.stringify({ done: true }) + "\n");
         res.end();
-    } catch (err) {
-        console.log('OpenAI API error:', err);
-        res.status(500).json({ done: {error: 'OpenAI API error.' } });
+    }
+    catch (err) {
+
+        if (err instanceof OpenAI.APIError) {
+            console.log("OpenAI API Error: ", err);
+            console.error(err.status);  // e.g. 401
+            console.error(err.message); // e.g. "Invalid API Key"
+            console.error(err.type);    // e.g. "invalid_request_error"
+            res.write(JSON.stringify({ done: { error: `OpenAI API error: ${err.message}` } }) + "\n");
+            res.end();
+            // res.json({ done: { error: `OpenAI API error: ${err.message}` } });
+        } else {
+            // Non-API error (e.g. network issue)
+            console.error("Other Error: ",err);
+            res.write(JSON.stringify({ done: { error: `General OpenAI API error: ${err.message}` } }) + "\n");
+            res.end();
+            // res.json({ done: { error: `General OpenAI API error: ${err.message}` } });
+        }
     }
 });
