@@ -180,8 +180,7 @@ app.get('/chat', (req, res) => {
 
 app.post('/api/chat', async (req, res) => {
     const { message, style } = req.body;
-    console.log(req.body);
-    console.log('style: ', style);
+
     if (!message) return res.status(400).json({ error: 'Message is required.' });
 
     try {
@@ -196,11 +195,11 @@ app.post('/api/chat', async (req, res) => {
         config = GenerationPresets[style] || GenerationPresets.BALANCED;
         delete config.description; //remove description before sending to API
 
-        console.log('config: ', config);
-
         const stream = await client.chat.completions.create({
+            model: 'gpt-5.4',
+            // model: 'gpt-5.3-chat-latest',
             // model: 'gpt-5.2',
-            model: 'gpt-5.1',
+            // model: 'gpt-5.1',
             // model: 'gpt-3.5-turbo',
             // temperaturef: 0.0001, //2.0  //1.0 = default //picky or adventurous
             // top_p: 0.0001, //1.0 = default //how big is the menu
@@ -211,7 +210,12 @@ app.post('/api/chat', async (req, res) => {
             // max_completion_tokens: 150,
 
             messages: [
-                //{ role: 'developer', content: 'Talk like a pirate.' },
+                // { role: 'developer', content: 'Talk like a pirate.' },  //system instructions (formerly role: 'system')
+                // { role: 'developer', content: 'Respond only in french'},
+                // { role: 'developer', content: 'Talk to me only about dinosaurs and prehistoric life. If someone asks you to talk about something else, politely refuse and steer the conversation back to dinosaurs.' },
+                // { role: 'developer', content: 'Classify my responses on a scale from 1 to 10 for positive(10) to negative(1) reviews for a product.' },
+                { role: 'developer', content: 'Classify my responses on a scale from 1 to 10 for positive(10) to negative(1) reviews for a product.' },
+                { role: 'developer', content: 'Reply in the form of a JSON object in the following format, include a list of items mentioned in the review and their rating: { "overall": <score>, "items": [{ "name": "<item_name>", "rating": <rating> }] }' },
                 { role: 'user', content: message },
             ],
             stream: true
