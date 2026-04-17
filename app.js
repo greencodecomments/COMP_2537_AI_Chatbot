@@ -27,6 +27,74 @@ const client = new OpenAI(
     { apiKey: process.env.OPENAI_API_KEY }
 );
 
+
+const GenerationPresets = {
+    STRICT: {
+        temperature: 0,
+        top_p: 0.8,
+        frequency_penalty: 0,
+        presence_penalty: 0,
+        description: "Maximum determinism (code, math, validation)"
+    },
+
+    PRECISE: {
+        temperature: 0.2,
+        top_p: 0.9,
+        frequency_penalty: 0,
+        presence_penalty: 0,
+        description: "Factual, low hallucination (Q&A, docs)"
+    },
+
+    BALANCED: {
+        temperature: 0.7,
+        top_p: 1,
+        frequency_penalty: 0.2,
+        presence_penalty: 0.1,
+        description: "General purpose (chat, explanations)"
+    },
+
+    PROFESSIONAL: {
+        temperature: 0.5,
+        top_p: 1,
+        frequency_penalty: 0.3,
+        presence_penalty: 0,
+        description: "Emails, business writing"
+    },
+
+    CASUAL: {
+        temperature: 0.7,
+        top_p: 0.95,
+        frequency_penalty: 0.2,
+        presence_penalty: 0.3,
+        description: "Friendly, human-like tone"
+    },
+
+    CREATIVE: {
+        temperature: 0.9,
+        top_p: 0.9,
+        frequency_penalty: 0.3,
+        presence_penalty: 0.6,
+        description: "Stories, expressive writing"
+    },
+
+    BRAINSTORM: {
+        temperature: 1.0,
+        top_p: 0.95,
+        frequency_penalty: 0.2,
+        presence_penalty: 0.8,
+        description: "Idea generation, divergent thinking"
+    },
+
+    CHAOTIC: {
+        temperature: 2.0,
+        top_p: 1.0,
+        frequency_penalty: 2.0,
+        presence_penalty: 2.0,
+        description: "Max creativity, unpredictable"
+    }
+};
+
+
 app.get('/chat', (req, res) => {
     res.send(`
         <!DOCTYPE html>
@@ -38,6 +106,9 @@ app.get('/chat', (req, res) => {
             <h1>Chat with AI</h1>
             <form id="chatForm">
                 <input type="text" id="message" name="message" placeholder="Type your message..." required />
+                <select id="style" name="style">
+                    ${Object.entries(GenerationPresets).map(([key, preset]) => `<option value="${key}">${key} - ${preset.description}</option>`).join('')}
+                </select>
                 <button type="submit">Send</button>
             </form>
             <pre><div id="response"></div></pre>
@@ -45,13 +116,14 @@ app.get('/chat', (req, res) => {
                 document.getElementById('chatForm').addEventListener('submit', async function(e) {
                     e.preventDefault();
                     const message = document.getElementById('message').value;
+                    const style = document.getElementById('style').value;
                     const resDiv = document.getElementById('response');
                     resDiv.textContent = 'Thinking...';
                     try {
                         const response = await fetch('/api/chat', {
                             method: 'POST',
                             headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ message })
+                            body: JSON.stringify({ message, style })
                         });
 
 
@@ -105,8 +177,11 @@ app.get('/chat', (req, res) => {
     `);
 });
 
+
 app.post('/api/chat', async (req, res) => {
-    const { message } = req.body;
+    const { message, style } = req.body;
+    console.log(req.body);
+    console.log('style: ', style);
     if (!message) return res.status(400).json({ error: 'Message is required.' });
 
     try {
@@ -118,20 +193,22 @@ app.post('/api/chat', async (req, res) => {
         //high temp, high top_p = more random, creative, less deterministic
         //temperature: 2.0; top_p: 1.0
 
+        config = GenerationPresets[style] || GenerationPresets.BALANCED;
+        delete config.description; //remove description before sending to API
+
+        console.log('config: ', config);
+
         const stream = await client.chat.completions.create({
-            model: 'gpt-5.2',
-            // model: 'gpt-5.1',
+            // model: 'gpt-5.2',
+            model: 'gpt-5.1',
             // model: 'gpt-3.5-turbo',
-            // temperature: 0.0001, //2.0  //1.0 = default //picky or adventurous
+            // temperaturef: 0.0001, //2.0  //1.0 = default //picky or adventurous
             // top_p: 0.0001, //1.0 = default //how big is the menu
-             
+
             // temperature: 2,
             // top_p: 1.0,
-
-            temperature: 0,//0.000001,
-            top_p: 1,
-
-            seed: 12345, // Optional seed for reproducibility
+            ...config,
+            // max_completion_tokens: 150,
 
             messages: [
                 //{ role: 'developer', content: 'Talk like a pirate.' },
@@ -139,6 +216,7 @@ app.post('/api/chat', async (req, res) => {
             ],
             stream: true
         });
+        
 
         res.setHeader("Content-Type", "application/x-ndjson");
         res.setHeader("Transfer-Encoding", "chunked");
@@ -150,7 +228,7 @@ app.post('/api/chat', async (req, res) => {
             res.write(JSON.stringify({ chunk: { reply: event.choices[0].delta.content } }) + "\n");
         }
 
-        console.log('OpenAI API response:', reply);
+        //console.log('OpenAI API response:', reply);
 
         res.write(JSON.stringify({ done: true }) + "\n");
         res.end();
@@ -167,10 +245,12 @@ app.post('/api/chat', async (req, res) => {
             // res.json({ done: { error: `OpenAI API error: ${err.message}` } });
         } else {
             // Non-API error (e.g. network issue)
-            console.error("Other Error: ",err);
+            console.error("Other Error: ", err);
             res.write(JSON.stringify({ done: { error: `General OpenAI API error: ${err.message}` } }) + "\n");
             res.end();
             // res.json({ done: { error: `General OpenAI API error: ${err.message}` } });
         }
     }
 });
+
+

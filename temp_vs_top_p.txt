@@ -47,4 +47,22 @@ E: 15%   100% >= 95% (Stop here)
   => All possibilities  
   Very Random
 
-Top_P is rarely changed and can safely be left at 0.9 to 1.0
+∴ Top_P is rarely changed and can safely be left at 0.9 to 1.0
+
+Temperature:
+SQL / code	0–0.3
+Explanations	0.3–0.7
+Creative writing	0.8–1.1
+High-variance / Experimental 1.1–1.5
+“Chaos mode”	1.5–2.0
+
+Other parameters:
+
+Frequency Penalty  (range -2 to 2 - default: 0) Penalizes tokens that appear frequently in the output. (penalty increases with each use)
+  2 -> less repitition
+ -2 -> more repitition
+
+Presence Penalty  (range -2 to 2 - default: 0) Penalizes tokens that have appeared at all. (penalty applied only first time)
+  2 -> encourages new words
+ -2 -> stays focused
+
