@@ -94,6 +94,7 @@ const GenerationPresets = {
     }
 };
 
+let conversationHistory = [];
 
 app.get('/chat', (req, res) => {
     res.send(`
@@ -105,11 +106,14 @@ app.get('/chat', (req, res) => {
         <body>
             <h1>Chat with AI</h1>
             <form id="chatForm">
-                <input type="text" id="message" name="message" placeholder="Type your message..." required />
+                <p>
+                <textarea id="message" name="message" rows="4" cols="50" placeholder="Type your message..." required></textarea>
+                </p>
                 <select id="style" name="style">
                     ${Object.entries(GenerationPresets).map(([key, preset]) => `<option value="${key}">${key} - ${preset.description}</option>`).join('')}
                 </select>
-                <button type="submit">Send</button>
+                <button type="submit" name="action" value="continue">Continue Chat</button>
+                <button type="submit" name="action" value="new">Start New Chat</button>
             </form>
             <pre><div id="response"></div></pre>
             <script>
@@ -117,13 +121,15 @@ app.get('/chat', (req, res) => {
                     e.preventDefault();
                     const message = document.getElementById('message').value;
                     const style = document.getElementById('style').value;
+                    const action = e.submitter?.value;   // "send" or "save"
+                    const actionName = e.submitter?.name; // "action"
                     const resDiv = document.getElementById('response');
                     resDiv.textContent = 'Thinking...';
                     try {
                         const response = await fetch('/api/chat', {
                             method: 'POST',
                             headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ message, style })
+                            body: JSON.stringify({ message, style, [actionName]: action })
                         });
 
 
@@ -179,7 +185,24 @@ app.get('/chat', (req, res) => {
 
 
 app.post('/api/chat', async (req, res) => {
-    const { message, style } = req.body;
+    const { message, style, action } = req.body;
+
+    console.log('Received POST /api/chat with body:', req.body);
+    console.log(`Received message: "${message}" with style: "${style}" and action: "${action}"`);
+
+    if (action === 'continue') {
+        if (conversationHistory.length > 20) {
+            conversationHistory.splice(1, 2); // remove oldest user+assistant pair
+            console.log('Conversation history exceeded 20 messages, oldest pair removed.');
+        }
+    } else if (action === 'new') {
+        conversationHistory = []; // Clear conversation history for new chat
+        console.log('Starting new conversation, history cleared.');
+    } else {
+        res.write(JSON.stringify({ done: { error: `Invalid Button Pressed: ${action}` } }) + "\n");
+        res.end();
+        return;
+    }
 
     if (!message) return res.status(400).json({ error: 'Message is required.' });
 
@@ -214,13 +237,13 @@ app.post('/api/chat', async (req, res) => {
                 // { role: 'developer', content: 'Respond only in french'},
                 // { role: 'developer', content: 'Talk to me only about dinosaurs and prehistoric life. If someone asks you to talk about something else, politely refuse and steer the conversation back to dinosaurs.' },
                 // { role: 'developer', content: 'Classify my responses on a scale from 1 to 10 for positive(10) to negative(1) reviews for a product.' },
-                { role: 'developer', content: 'Classify my responses on a scale from 1 to 10 for positive(10) to negative(1) reviews for a product.' },
-                { role: 'developer', content: 'Reply in the form of a JSON object in the following format, include a list of items mentioned in the review and their rating: { "overall": <score>, "items": [{ "name": "<item_name>", "rating": <rating> }] }' },
+                // { role: 'developer', content: 'Reply in the form of a JSON object in the following format, include a list of items mentioned in the review and their rating: { "overall": <score>, "items": [{ "name": "<item_name>", "rating": <rating> }] }' },
                 { role: 'user', content: message },
+                ...conversationHistory
             ],
             stream: true
         });
-        
+
 
         res.setHeader("Content-Type", "application/x-ndjson");
         res.setHeader("Transfer-Encoding", "chunked");
@@ -233,6 +256,9 @@ app.post('/api/chat', async (req, res) => {
         }
 
         //console.log('OpenAI API response:', reply);
+
+        conversationHistory.push({ role: 'user', content: message });
+        conversationHistory.push({ role: 'assistant', content: reply });
 
         res.write(JSON.stringify({ done: true }) + "\n");
         res.end();
