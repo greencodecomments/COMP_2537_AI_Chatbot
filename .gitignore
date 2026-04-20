@@ -4,8 +4,7 @@
 # Ignore node modules
 node_modules/
 
-# Ignore package files
-package.json
+# Ignore package lock files
 package-lock.json
 
 uploads/

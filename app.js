@@ -6,9 +6,9 @@ const multer = require("multer");
 const cors = require("cors");
 const path = require("path");
 const fs = require("fs");
+
 const { PDFParse } = require('pdf-parse');
 const Tesseract = require("tesseract.js");
-
 
 const app = express();
 const PORT = process.env.PORT || 3050;
@@ -140,6 +140,7 @@ async function retrieveRelevant(query, vectorStore) {
         .map(x => x.text);
 }
 
+
 const GenerationPresets = {
     STRICT: {
         temperature: 0,
@@ -215,7 +216,8 @@ app.get('/chat', (req, res) => {
         <head>
             <title>AI Chatbot</title>
             <meta charset="UTF-8" />
-
+            <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+            <script src="https://cdn.jsdelivr.net/npm/dompurify/dist/purify.min.js"></script>
             <style>
                 body {
                     font-family: Arial;
@@ -286,6 +288,7 @@ app.get('/chat', (req, res) => {
 
                         let buffer = "";
                         let firstChunk = true;
+                        let reply = "";
 
                         while (true) {
                             const { value, done } = await reader.read();
@@ -308,7 +311,8 @@ app.get('/chat', (req, res) => {
                                 const json = JSON.parse(part);
                                 console.log("Chunk:", json);
                                 if (json.chunk && json.chunk.reply) {
-                                    resDiv.textContent += json.chunk.reply;
+                                    reply += json.chunk.reply;
+                                    resDiv.innerHTML = renderMarkdown(reply);
                                 } else if (json.chunk && json.chunk.error) {
                                     resDiv.textContent = json.done.error || 'No reply.';
                                 } else if (json.done && json.done.error) {
@@ -374,7 +378,13 @@ app.get('/chat', (req, res) => {
                         console.error(err);
                         alert("Upload failed");
                     });
-                }                
+                }
+                function renderMarkdown(markdown) {
+                    const rawHTML = marked.parse(markdown);
+                    const cleanHTML = DOMPurify.sanitize(rawHTML);
+                    return cleanHTML;
+                }
+
             </script>
         </body>
         </html>
@@ -390,7 +400,7 @@ app.post('/api/chat', async (req, res) => {
 
     let chunks = [];
     for (const file of files || []) {
-        console.log(`📄 ${file.filename}`);
+        //console.log(`📄 ${file.filename}`);
         const filePath = path.join(uploadDir, file.filename);
         let textContent = '';
         try {
@@ -402,7 +412,7 @@ app.post('/api/chat', async (req, res) => {
                 console.warn(`Unsupported file type for ${file.filename}, skipping.`);
                 continue;
             }
-            console.log(`✅ Successfully extracted text from ${file.filename} (${textContent.length} characters)`);
+            //console.log(`✅ Successfully extracted text from ${file.filename} (${textContent.length} characters)`);
 
             chunks = chunkText(textContent);
 
