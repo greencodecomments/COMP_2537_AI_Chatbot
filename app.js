@@ -1,21 +1,57 @@
 const express = require('express');
-const path = require('path');
 const { OpenAI } = require('openai');
 require('dotenv').config();
+
+const multer = require("multer");
+const cors = require("cors");
+const path = require("path");
+const fs = require("fs");
+const { PDFParse } = require('pdf-parse');
+const Tesseract = require("tesseract.js");
+
 
 const app = express();
 const PORT = process.env.PORT || 3050;
 
 // Middleware
+app.use(cors());
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
 // Static files
 app.use(express.static(path.join(__dirname, 'public')));
 
+
+// Create uploads folder if it doesn't exist
+const uploadDir = "./uploads";
+if (!fs.existsSync(uploadDir)) {
+    fs.mkdirSync(uploadDir);
+}
+
+// Configure multer
+const storage = multer.diskStorage({
+    destination: (req, file, cb) => {
+        cb(null, uploadDir);
+    },
+    filename: (req, file, cb) => {
+        const uniqueName = Date.now() + "-" + file.originalname;
+        cb(null, uniqueName);
+    },
+});
+
+const upload = multer({ storage });
+
 // Routes
 app.get('/', (req, res) => {
     res.send('Hello, World! 🌎 <br> <a href="/chat">Go to Chat</a> ');
+});
+
+// Upload endpoint
+app.post("/upload", upload.single("file"), (req, res) => {
+    res.json({
+        message: "File uploaded successfully",
+        file: req.file,
+    });
 });
 
 // Start server
@@ -27,6 +63,82 @@ const client = new OpenAI(
     { apiKey: process.env.OPENAI_API_KEY }
 );
 
+
+async function extractText(filePath) {
+    const data = fs.readFileSync(filePath);
+    console.log(`Extracting text from ${filePath}... (File size: ${(data.length / 1024).toFixed(2)} KB)`);
+
+    if (filePath.endsWith(".pdf")) {
+        const uint8Array = new Uint8Array(data);
+
+        const pdf = await new PDFParse(uint8Array);
+        content = await pdf.getText();
+        console.log(`Extracted ${content.length} characters from PDF.`, content);
+        return content.text;
+    }
+
+    return data.toString(); // txt, etc.
+}
+
+async function extractTextFromImage(filePath) {
+    const { data: { text } } = await Tesseract.recognize(filePath, "eng");
+    return text;
+}
+
+function chunkText(text, chunkSize = 500, overlap = 100) {
+    const chunks = [];
+    for (let i = 0; i < text.length; i += chunkSize - overlap) {
+        chunks.push(text.slice(i, i + chunkSize));
+    }
+    return chunks;
+}
+
+async function embedChunks(chunks) {
+    const embeddings = [];
+
+    for (const chunk of chunks) {
+        const res = await client.embeddings.create({
+            model: "text-embedding-3-small",
+            input: chunk,
+        });
+
+        embeddings.push({
+            text: chunk,
+            embedding: res.data[0].embedding,
+        });
+    }
+
+    return embeddings;
+}
+
+//in-memory vector store (look into remote persistent storage)
+let vectorStore = [];
+
+function cosineSimilarity(a, b) {
+    const dot = a.reduce((sum, val, i) => sum + val * b[i], 0);
+    const magA = Math.sqrt(a.reduce((sum, val) => sum + val * val, 0));
+    const magB = Math.sqrt(b.reduce((sum, val) => sum + val * val, 0));
+    return dot / (magA * magB);
+}
+
+async function retrieveRelevant(query, vectorStore) {
+    const queryEmbedding = await client.embeddings.create({
+        model: "text-embedding-3-small",
+        input: query,
+    });
+
+    const qVec = queryEmbedding.data[0].embedding;
+
+    const scored = vectorStore.map(item => ({
+        text: item.text,
+        score: cosineSimilarity(qVec, item.embedding),
+    }));
+
+    return scored
+        .sort((a, b) => b.score - a.score)
+        .slice(0, 3) // top 3 chunks
+        .map(x => x.text);
+}
 
 const GenerationPresets = {
     STRICT: {
@@ -102,9 +214,42 @@ app.get('/chat', (req, res) => {
         <html>
         <head>
             <title>AI Chatbot</title>
+            <meta charset="UTF-8" />
+
+            <style>
+                body {
+                    font-family: Arial;
+                    text-align: center;
+                    padding: 50px;
+                }
+
+                #drop-zone {
+                    border: 2px dashed #aaa;
+                    border-radius: 10px;
+                    padding: 40px;
+                    cursor: pointer;
+                    transition: 0.3s;
+                }
+
+                #drop-zone.dragover {
+                    background-color: #f0f8ff;
+                    border-color: #333;
+                }
+                #response {
+                    text-align: left;
+                }   
+            </style>            
         </head>
         <body>
             <h1>Chat with AI</h1>
+            <div id="drop-zone">
+                Drop file here or click to upload
+            </div>
+
+            <input type="file" id="fileInput" hidden />
+            <div id="fileList">
+                No files uploaded yet.
+            </div>
             <form id="chatForm">
                 <p>
                 <textarea id="message" name="message" rows="4" cols="50" placeholder="Type your message..." required></textarea>
@@ -117,6 +262,7 @@ app.get('/chat', (req, res) => {
             </form>
             <pre><div id="response"></div></pre>
             <script>
+                files = [];
                 document.getElementById('chatForm').addEventListener('submit', async function(e) {
                     e.preventDefault();
                     const message = document.getElementById('message').value;
@@ -124,12 +270,14 @@ app.get('/chat', (req, res) => {
                     const action = e.submitter?.value;   // "send" or "save"
                     const actionName = e.submitter?.name; // "action"
                     const resDiv = document.getElementById('response');
+                    const fileInput = document.getElementById('fileInput');
+
                     resDiv.textContent = 'Thinking...';
                     try {
                         const response = await fetch('/api/chat', {
                             method: 'POST',
                             headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ message, style, [actionName]: action })
+                            body: JSON.stringify({ message, style, [actionName]: action, files})
                         });
 
 
@@ -177,6 +325,56 @@ app.get('/chat', (req, res) => {
                         resDiv.textContent = 'Error contacting server.';
                     }
                 });
+
+                // Drag and drop file upload
+                const dropZone = document.getElementById("drop-zone");
+                const fileInput = document.getElementById("fileInput");
+                const fileList = document.getElementById("fileList");
+
+                dropZone.addEventListener("click", () => fileInput.click());
+
+                dropZone.addEventListener("dragover", (e) => {
+                    e.preventDefault();
+                    dropZone.classList.add("dragover");
+                });
+
+                dropZone.addEventListener("dragleave", () => {
+                    dropZone.classList.remove("dragover");
+                });
+
+                dropZone.addEventListener("drop", (e) => {
+                    e.preventDefault();
+                    dropZone.classList.remove("dragover");
+
+                    const file = e.dataTransfer.files[0];
+                    uploadFile(file);
+                });
+
+                fileInput.addEventListener("change", () => {
+                    const file = fileInput.files[0];
+                    uploadFile(file);
+                });
+
+                function uploadFile(file) {
+                    const formData = new FormData();
+                    formData.append("file", file);
+
+                    fetch("/upload", {
+                    method: "POST",
+                    body: formData,
+                    })
+                    .then(res => res.json())
+                    .then(data => {
+                        alert("Upload successful!");
+                        console.log(data);
+                        files.push(data.file);
+                        fileList.textContent = \`Uploaded: \${data.file.originalname} (\${(data.file.size / 1024).toFixed(2)} KB)\`;
+                    })
+                    .catch(err => {
+                        console.error(err);
+                        alert("Upload failed");
+                    });
+                }                
             </script>
         </body>
         </html>
@@ -185,11 +383,43 @@ app.get('/chat', (req, res) => {
 
 
 app.post('/api/chat', async (req, res) => {
-    const { message, style, action } = req.body;
-
+    const { message, style, action, files } = req.body;
+    
     console.log('Received POST /api/chat with body:', req.body);
-    console.log(`Received message: "${message}" with style: "${style}" and action: "${action}"`);
+    console.log(`Received message: "${message}" with style: "${style}" and action: "${action}" and files: "${files ? JSON.stringify(files) : 'No files'}"`);
 
+    let chunks = [];
+    for (const file of files || []) {
+        console.log(`📄 ${file.filename}`);
+        const filePath = path.join(uploadDir, file.filename);
+        let textContent = '';
+        try {
+            if (file.filename.endsWith('.pdf') || file.filename.endsWith('.txt')) {
+                textContent = await extractText(filePath);
+            } else if (file.filename.match(/\.(jpg|jpeg|png|bmp|tiff)$/i)) {
+                textContent = await extractTextFromImage(filePath);
+            } else {
+                console.warn(`Unsupported file type for ${file.filename}, skipping.`);
+                continue;
+            }
+            console.log(`✅ Successfully extracted text from ${file.filename} (${textContent.length} characters)`);
+
+            chunks = chunkText(textContent);
+
+        } catch (err) {
+            console.error(`Error processing file ${file.filename}:`, err);
+            res.write(JSON.stringify({ done: { error: `Error processing file ${file.name}: ${err.message}` } }) + "\n");
+            res.end();
+            return;
+        }
+    }
+    vectorStore = await embedChunks(chunks);
+
+    const contextChunks = await retrieveRelevant(message, vectorStore);
+
+    const context = contextChunks.join("\n\n");
+    console.log('🔎Retrieved context for query:', context);
+    
     if (action === 'continue') {
         if (conversationHistory.length > 20) {
             conversationHistory.splice(1, 2); // remove oldest user+assistant pair
@@ -238,8 +468,9 @@ app.post('/api/chat', async (req, res) => {
                 // { role: 'developer', content: 'Talk to me only about dinosaurs and prehistoric life. If someone asks you to talk about something else, politely refuse and steer the conversation back to dinosaurs.' },
                 // { role: 'developer', content: 'Classify my responses on a scale from 1 to 10 for positive(10) to negative(1) reviews for a product.' },
                 // { role: 'developer', content: 'Reply in the form of a JSON object in the following format, include a list of items mentioned in the review and their rating: { "overall": <score>, "items": [{ "name": "<item_name>", "rating": <rating> }] }' },
-                { role: 'user', content: message },
-                ...conversationHistory
+                ...conversationHistory,
+                { role: 'user', content: `Context:\n${context}\n\nQuestion: ${message}` },
+                
             ],
             stream: true
         });
